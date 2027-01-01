@@ -1,0 +1,160 @@
+name: Arkhe Security Gate
+
+on:
+  push:
+    branches:
+      - dev
+  pull_request:
+    branches:
+      - dev
+  workflow_dispatch:
+
+concurrency:
+  group: arkhe-security-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-scan:
+    name: Trivy Security Scan
+    permissions:
+      contents: read
+    uses: rafael-arkhe/arkhe/.github/workflows/reusable-trivy-scan.yml@9813fa1ccd2371de88585effe4f09d40abd6a7ed
+    with:
+      scan_type: fs
+      scan_ref: .
+      scanners: secret
+      severity: HIGH,CRITICAL
+      exit_code: "1"
+      format: table
+      ignore_unfixed: true
+
+  security-tests-and-static-guard:
+    name: Security Tests (-O) & Static Guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@20cf305ff2072d973412fa9b1e3a4f227bda3c76 # v2.14.0
+        with:
+          disable-sudo-and-containers: true
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install minimal security test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --no-cache-dir \
+            pytest typing-extensions
+
+      - name: Run fail-closed security tests under python3 -O
+        shell: bash
+        env:
+          PYTHONPATH: .
+        run: |
+          set -euo pipefail
+          python3 -O -m pytest -q tests/security/
+
+      - name: Run fail-closed AST static security guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -O - <<'PY'
+          import ast
+          from pathlib import Path
+          import sys
+
+          PROD_TARGETS = (
+              Path("lmcache/v1/common/security/api_key.py"),
+              Path("lmcache/v1/common/kv_provenance.py"),
+              Path("lmcache/v1/memory_orchestrator/asi_containment.py"),
+          )
+          TEST_SECURITY_DIR = Path("tests/security")
+          BANNED_BUILTINS = {"eval", "exec"}
+          BANNED_MODULES = {"pickle", "_pickle"}
+          BANNED_PICKLE_ATTRS = {"loads", "load"}
+
+          def scan_file(path: Path, *, allow_assert: bool) -> list[str]:
+              findings: list[str] = []
+              source = path.read_text(encoding="utf-8")
+              tree = ast.parse(source, filename=str(path))
+              pickle_aliases: set[str] = set(BANNED_MODULES)
+
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Assert) and not allow_assert:
+                      findings.append(
+                          f"{path}:{node.lineno}: bare 'assert' forbidden in production code"
+                      )
+                  elif isinstance(node, ast.Import):
+                      for alias in node.names:
+                          root = alias.name.split(".", 1)[0]
+                          if root in BANNED_MODULES:
+                              pickle_aliases.add(alias.asname or root)
+                              findings.append(
+                                  f"{path}:{node.lineno}: unauthorized import '{alias.name}'"
+                              )
+                  elif isinstance(node, ast.ImportFrom):
+                      module_root = (node.module or "").split(".", 1)[0]
+                      if module_root in BANNED_MODULES:
+                          findings.append(
+                              f"{path}:{node.lineno}: unauthorized import from '{node.module}'"
+                          )
+                  elif isinstance(node, ast.Call):
+                      func = node.func
+                      if isinstance(func, ast.Name) and func.id in BANNED_BUILTINS:
+                          findings.append(
+                              f"{path}:{node.lineno}: forbidden call to '{func.id}()'"
+                          )
+                      elif (
+                          isinstance(func, ast.Attribute)
+                          and isinstance(func.value, ast.Name)
+                          and func.value.id in pickle_aliases
+                          and func.attr in BANNED_PICKLE_ATTRS
+                      ):
+                          findings.append(
+                              f"{path}:{node.lineno}: forbidden call to '{func.value.id}.{func.attr}()'"
+                          )
+              return findings
+
+          violations: list[str] = []
+          scanned = 0
+
+          for prod_path in PROD_TARGETS:
+              if prod_path.is_file():
+                  scanned += 1
+                  violations.extend(scan_file(prod_path, allow_assert=False))
+
+          if not TEST_SECURITY_DIR.is_dir():
+              print(f"ERROR: missing required directory: {TEST_SECURITY_DIR}", file=sys.stderr)
+              sys.exit(1)
+
+          for test_path in sorted(TEST_SECURITY_DIR.rglob("*.py")):
+              scanned += 1
+              violations.extend(scan_file(test_path, allow_assert=True))
+
+          if scanned == 0:
+              print("ERROR: no security files were scanned", file=sys.stderr)
+              sys.exit(1)
+
+          if violations:
+              print("FAIL-CLOSED static security guard violations:", file=sys.stderr)
+              for item in violations:
+                  print(f"  - {item}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Static security guard passed ({scanned} files scanned).")
+          PY
