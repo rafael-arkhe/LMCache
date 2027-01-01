@@ -7,8 +7,12 @@ on:
 env:
   IMAGE_NAME: lmcache/lmcache-operator
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
-  contents: write
+  contents: read
 
 defaults:
   run:
@@ -17,6 +21,8 @@ defaults:
 
 jobs:
   release:
+    permissions:
+      contents: write
     name: Build, push, and release
     # Filter out main lmcache `v*` releases — only fire for operator-prefixed tags.
     if: startsWith(github.ref_name, 'operator-v')
@@ -29,6 +35,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
@@ -58,7 +66,7 @@ jobs:
           fi
 
       - name: Build and push image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: operator
           platforms: linux/amd64
@@ -68,7 +76,7 @@ jobs:
             ${{ env.IMAGE_NAME }}:${{ steps.version.outputs.FLOATING_TAG }}
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: operator/go.mod
 
@@ -76,7 +84,7 @@ jobs:
         run: make build-installer IMG=${{ env.IMAGE_NAME }}:${{ steps.version.outputs.VERSION }}
 
       - name: Attach installer to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: operator/dist/install.yaml
 
@@ -84,7 +92,7 @@ jobs:
         # Skip for pre-releases: an rc/alpha/beta must not repoint the stable
         # "operator-latest" alias (or its install.yaml) at a pre-release build.
         if: steps.version.outputs.IS_PRERELEASE == 'false'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: operator-latest
           name: "Operator Latest (${{ steps.version.outputs.VERSION }})"

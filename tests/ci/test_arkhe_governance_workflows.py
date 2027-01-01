@@ -27,6 +27,19 @@ _ARCH_REGISTRY_USES_RE = re.compile(
     r"^\s*(?:-\s*)?uses:\s*['\"]?"
     r"(rafael-arkhe/arkhe-chain/\.github/workflows/[^@'\"\s#]+)@([^'\"\s#]+)['\"]?"
 )
+_ANY_USES_RE = re.compile(r"^(\s*)(?:-\s*)?uses:\s*['\"]?([^'\"\s#]+)['\"]?")
+_CHECKOUT_GIT_PUSH_EXEMPT_WORKFLOWS = frozenset({"weekly_full_build.yml"})
+_REQUIRED_DEPENDABOT_ECOSYSTEMS = (
+    "github-actions",
+    "pip",
+    "cargo",
+    "docker",
+    "gomod",
+)
+_HASHED_REQUIREMENTS_FILES = (
+    "benchmarks/multi_round_qa/requirements.txt",
+    "examples/agents/requirements.txt",
+)
 _FORBIDDEN_PERMISSIONS = ("write-all", "read-all", ": write")
 _PTBR_ALLOWED_KEYS = frozenset(
     {
@@ -426,6 +439,144 @@ def _validate_pr_template_contract(repo_root: Path) -> None:
     )
 
 
+def _iter_workflow_files(repo_root: Path) -> list[Path]:
+    """Return all YAML workflow files under .github/workflows sorted by path.
+
+    Args:
+        repo_root: Path to the repository root being checked.
+
+    Returns:
+        Sorted list of .yml and .yaml workflow files.
+    """
+    workflows_dir = repo_root / ".github" / "workflows"
+    return sorted(
+        path
+        for path in workflows_dir.iterdir()
+        if path.is_file() and path.suffix in {".yml", ".yaml"}
+    )
+
+
+def _iter_non_scalar_lines(lines: list[str]) -> list[tuple[int, str]]:
+    """Return 1-indexed YAML lines skipping indented block-scalar bodies.
+
+    Args:
+        lines: Raw lines from a YAML workflow or action file.
+
+    Returns:
+        List of (line_number, line_text) tuples outside block-scalar bodies.
+    """
+    result: list[tuple[int, str]] = []
+    block_indent: int | None = None
+    for idx, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if block_indent is not None:
+            if not stripped:
+                continue
+            indent = len(line) - len(line.lstrip(" "))
+            if indent > block_indent:
+                continue
+            block_indent = None
+
+        result.append((idx, line))
+        if not stripped or stripped.startswith("#"):
+            continue
+        code_part = line.split("#", 1)[0].rstrip()
+        if code_part.endswith((": |", ": >", ": |-", ": >-", ": |+", ": >+")):
+            block_indent = len(line) - len(line.lstrip(" "))
+    return result
+
+
+def _find_unpinned_external_uses(repo_root: Path) -> list[str]:
+    """Collect all external uses: references not pinned to a 40-char hex SHA.
+
+    Args:
+        repo_root: Path to the repository root being checked.
+
+    Returns:
+        List of violation descriptions for unpinned external action/workflow refs.
+    """
+    targets = list(_iter_workflow_files(repo_root))
+    actions_dir = repo_root / ".github" / "actions"
+    if actions_dir.is_dir():
+        targets.extend(sorted(actions_dir.rglob("action.yml")))
+        targets.extend(sorted(actions_dir.rglob("action.yaml")))
+
+    violations: list[str] = []
+    for path in targets:
+        rel_path = path.relative_to(repo_root).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for line_no, line in _iter_non_scalar_lines(lines):
+            match = _ANY_USES_RE.match(line)
+            if match is None:
+                continue
+            ref_spec = match.group(2)
+            if ref_spec.startswith(("./", "docker://")):
+                continue
+            if "@" not in ref_spec:
+                violations.append(f"{rel_path}:{line_no}: missing @SHA in '{ref_spec}'")
+                continue
+            _, ref = ref_spec.rsplit("@", 1)
+            if _SHA40_RE.fullmatch(ref) is None:
+                violations.append(
+                    f"{rel_path}:{line_no}: unpinned ref '{ref_spec}' "
+                    "(expected 40-char hex SHA)"
+                )
+    return violations
+
+
+def _find_checkout_missing_persist_credentials(repo_root: Path) -> list[str]:
+    """Collect actions/checkout steps missing persist-credentials: false.
+
+    Args:
+        repo_root: Path to the repository root being checked.
+
+    Returns:
+        List of violation descriptions for checkout steps without
+        persist-credentials: false (excluding git-push contents:write jobs).
+    """
+    violations: list[str] = []
+    for path in _iter_workflow_files(repo_root):
+        if path.name in _CHECKOUT_GIT_PUSH_EXEMPT_WORKFLOWS:
+            continue
+        rel_path = path.relative_to(repo_root).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        non_scalar = _iter_non_scalar_lines(lines)
+        for pos, (line_no, line) in enumerate(non_scalar):
+            match = _ANY_USES_RE.match(line)
+            if match is None:
+                continue
+            ref_spec = match.group(2)
+            if not ref_spec.startswith("actions/checkout@"):
+                continue
+
+            step_indent = len(match.group(1))
+            if line.lstrip(" ").startswith("- "):
+                key_indent = step_indent + 2
+            else:
+                key_indent = step_indent
+
+            has_persist_false = False
+            for _, next_line in non_scalar[pos + 1 :]:
+                stripped = next_line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                next_indent = len(next_line) - len(next_line.lstrip(" "))
+                if next_indent < key_indent:
+                    break
+                if next_indent == key_indent and stripped.startswith("- "):
+                    break
+                if re.match(r"^persist-credentials:\s*false\b", stripped):
+                    has_persist_false = True
+                    break
+
+            if not has_persist_false:
+                violations.append(
+                    f"{rel_path}:{line_no}: actions/checkout missing "
+                    "'persist-credentials: false'"
+                )
+    return violations
+
+
 @pytest.mark.parametrize(
     "contract",
     _EXPECTED_WORKFLOWS,
@@ -553,3 +704,105 @@ def test_architecture_registry_guard_fails_on_removal_or_drift(
     )
     with pytest.raises(AssertionError, match="must match uses SHA"):
         _validate_architecture_registry_guard(tmp_path)
+
+
+def test_all_workflows_pin_external_actions_to_full_sha() -> None:
+    """All workflows and composite actions pin external uses: refs to 40-char SHAs."""
+    violations = _find_unpinned_external_uses(_ROOT)
+    _require(
+        not violations,
+        "Unpinned external GitHub Actions references found:\n"
+        + "\n".join(f"  - {item}" for item in violations),
+    )
+
+
+def test_all_workflows_declare_least_privilege_top_level_permissions() -> None:
+    """Every workflow declares top-level permissions: with contents: read only."""
+    violations: list[str] = []
+    for path in _iter_workflow_files(_ROOT):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        permissions_block = _extract_top_level_block(lines, "permissions")
+        if not permissions_block:
+            violations.append(f"{path.name}: missing top-level permissions block")
+            continue
+        if not any(entry == "contents: read" for entry in permissions_block):
+            violations.append(
+                f"{path.name}: top-level permissions must include 'contents: read'"
+            )
+        for entry in permissions_block:
+            for forbidden in _FORBIDDEN_PERMISSIONS:
+                if forbidden in entry:
+                    violations.append(
+                        f"{path.name}: forbidden top-level permission '{entry}'"
+                    )
+    _require(
+        not violations,
+        "Workflow least-privilege permission violations found:\n"
+        + "\n".join(f"  - {item}" for item in violations),
+    )
+
+
+def test_all_workflows_checkout_disables_persist_credentials() -> None:
+    """Every non-push actions/checkout step sets persist-credentials: false."""
+    violations = _find_checkout_missing_persist_credentials(_ROOT)
+    _require(
+        not violations,
+        "actions/checkout steps missing persist-credentials: false:\n"
+        + "\n".join(f"  - {item}" for item in violations),
+    )
+
+
+def test_all_workflows_declare_top_level_concurrency() -> None:
+    """Every workflow sets top-level concurrency with group and cancel-in-progress."""
+    violations: list[str] = []
+    for path in _iter_workflow_files(_ROOT):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        concurrency_block = _extract_top_level_block(lines, "concurrency")
+        has_group = any(entry.startswith("group:") for entry in concurrency_block)
+        has_cancel = any(
+            entry.startswith("cancel-in-progress:") for entry in concurrency_block
+        )
+        if not (has_group and has_cancel):
+            violations.append(
+                f"{path.name}: top-level concurrency must define 'group:' and "
+                "'cancel-in-progress:'"
+            )
+    _require(
+        not violations,
+        "Workflow concurrency violations found:\n"
+        + "\n".join(f"  - {item}" for item in violations),
+    )
+
+
+def test_supply_chain_lockfiles_and_dependabot_contract() -> None:
+    """Enforce root uv.lock, hashed requirements, and multi-ecosystem dependabot."""
+    uv_lock = _ROOT / "uv.lock"
+    _require(uv_lock.is_file(), "Missing versioned root uv.lock (LANG-I06)")
+
+    gitignore_lines = [
+        line.strip()
+        for line in (_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    ]
+    _require(
+        "uv.lock" not in gitignore_lines,
+        ".gitignore must not ignore root uv.lock",
+    )
+
+    for rel_req in _HASHED_REQUIREMENTS_FILES:
+        req_text = (_ROOT / rel_req).read_text(encoding="utf-8")
+        _require(
+            "--hash=sha256:" in req_text,
+            f"{rel_req}: must pin dependencies with --hash=sha256:",
+        )
+
+    dependabot_text = (_ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    for ecosystem in _REQUIRED_DEPENDABOT_ECOSYSTEMS:
+        _require(
+            f'package-ecosystem: "{ecosystem}"' in dependabot_text
+            or f"package-ecosystem: {ecosystem}" in dependabot_text,
+            f".github/dependabot.yml: missing package-ecosystem '{ecosystem}'",
+        )
+    _require(
+        "groups:" in dependabot_text and "patterns:" in dependabot_text,
+        ".github/dependabot.yml: must declare weekly groups with non-empty patterns",
+    )

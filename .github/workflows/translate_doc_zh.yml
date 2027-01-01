@@ -15,11 +15,13 @@ concurrency:
     cancel-in-progress: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   translate-docs:
+    permissions:
+      contents: write
+      pull-requests: write
     name: Update Chinese docs translations
     runs-on: ubuntu-24.04
     steps:
@@ -31,6 +33,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
+          persist-credentials: false
           ref: dev
 
       - name: Setup Python 3.13
@@ -89,7 +92,7 @@ jobs:
           SPHINX_LANGUAGE=zh_CN sphinx-build -b html docs/source docs/build/html/zh_CN
 
       - name: Open or update translation PR
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8
         with:
           token: ${{ github.token }}
           branch: automation/update-chinese-docs

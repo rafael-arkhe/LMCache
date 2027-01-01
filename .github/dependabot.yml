@@ -4,6 +4,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
@@ -23,3 +27,37 @@ updates:
       minor-update:
         applies-to: version-updates
         update-types: ["minor"]
+        patterns:
+          - "*"
+  - package-ecosystem: "cargo"
+    directory: "/rust/core"
+    schedule:
+      interval: "weekly"
+    groups:
+      rust-core:
+        patterns:
+          - "*"
+  - package-ecosystem: "cargo"
+    directory: "/rust/raw_block"
+    schedule:
+      interval: "weekly"
+    groups:
+      rust-raw-block:
+        patterns:
+          - "*"
+  - package-ecosystem: "docker"
+    directory: "/docker"
+    schedule:
+      interval: "weekly"
+    groups:
+      docker:
+        patterns:
+          - "*"
+  - package-ecosystem: "gomod"
+    directory: "/operator"
+    schedule:
+      interval: "weekly"
+    groups:
+      operator-go:
+        patterns:
+          - "*"
