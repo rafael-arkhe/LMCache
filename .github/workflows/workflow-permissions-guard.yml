@@ -1,0 +1,27 @@
+name: Workflow Permissions Guard
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+  push:
+    branches:
+      - dev
+    paths:
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-permissions-guard:
+    name: Workflow Permissions Least-Privilege Audit (LMCache)
+    uses: rafael-arkhe/arkhe/.github/workflows/reusable-workflow-permissions-guard.yml@9813fa1ccd2371de88585effe4f09d40abd6a7ed
+    with:
+      tools_ref: 9813fa1ccd2371de88585effe4f09d40abd6a7ed
+      artifact_name: workflow-permissions-report-lmcache

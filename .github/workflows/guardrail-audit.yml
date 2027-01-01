@@ -1,0 +1,30 @@
+name: Guardrail Audit
+
+on:
+  pull_request:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  guardrail-audit:
+    name: Guardrail Hub Audit (LMCache)
+    uses: rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml@9813fa1ccd2371de88585effe4f09d40abd6a7ed
+    with:
+      hub_ref: 9813fa1ccd2371de88585effe4f09d40abd6a7ed
+      # Upstream LMCache .pre-commit-config.yaml uses 0-indent `- repo:` items
+      # and version tags; keep cross-repo SHA pinning and PR template checks on.
+      validate_precommit: false
+      enforce_sha_pins: true
+      validate_agents_jobs: true
+      validate_pr_template: true
+      validate_toml: true
+      artifact_name: guardrail-audit-report-lmcache
