@@ -4,14 +4,22 @@ on:
   pull_request_target:
     types: [ auto_merge_enabled, auto_merge_disabled ]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
-  pull-requests: write
+  contents: read
 
 jobs:
   add_remove_labels:
+    if: github.event_name != 'pull_request_target'
+    permissions:
+      contents: read
+      pull-requests: write
     runs-on: ubuntu-24.04
     steps:
-      - uses: ubuntudroid/automerge-labeler@v1
+      - uses: ubuntudroid/automerge-labeler@cb4dcb22dbb6d554309485666c2142af72e6b3c9 # v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           label: 'full'

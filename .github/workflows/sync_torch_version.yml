@@ -6,8 +6,7 @@ on:
     - cron: "0 2 * * 1"
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: sync-torch-version
@@ -15,14 +14,18 @@ concurrency:
 
 jobs:
   sync:
+    permissions:
+      contents: write
+      pull-requests: write
     name: Sync torch pin with vLLM
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
       - name: Check out dev branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           ref: dev
           token: ${{ github.token }}
           fetch-depth: 0
@@ -154,7 +157,7 @@ jobs:
 
       - name: Create pull request
         if: steps.sync.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8
         with:
           token: ${{ github.token }}
           branch: automation/sync-torch-version

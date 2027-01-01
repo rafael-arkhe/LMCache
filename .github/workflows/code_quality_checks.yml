@@ -40,7 +40,7 @@ jobs:
 
       - name: Detect changes
         id: filter
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
         with:
           filters: |
             lmcache:
@@ -52,6 +52,7 @@ jobs:
         if: steps.filter.outputs.lmcache == 'true'
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
+          persist-credentials: false
           # for setuptools-scm
           fetch-depth: 0
 
@@ -155,7 +156,7 @@ jobs:
     needs: test
     if: >-
       needs.test.result == 'failure' &&
-      github.event_name == 'pull_request' &&
+      github.event_name != 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     permissions:

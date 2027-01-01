@@ -10,6 +10,10 @@ name: Pre-commit
 on:
   workflow_call:
 
+concurrency:
+  group: reusable-pre-commit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -30,12 +34,13 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
+          persist-credentials: false
           fetch-depth: 2
 
       - name: Detect changes
         if: github.event_name == 'push'
         id: filter
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
         with:
           filters: |
             lmcache:
@@ -47,6 +52,7 @@ jobs:
         if: github.event_name == 'release' || steps.filter.outputs.lmcache == 'true'
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
+          persist-credentials: false
           # for setuptools-scm
           fetch-depth: 0
 
