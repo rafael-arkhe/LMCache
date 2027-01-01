@@ -62,3 +62,34 @@ run them anyway.
       walkthrough, diagrams, and test rationale still apply to the current diff.
 
 </details>
+
+---
+
+## Guardrails Mecânicos Arkhe
+
+- [ ] **Teste consumidor que falha:** se esta mudança for removida ou revertida, qual teste consumidor/negativo falha imediatamente? (Informe o caminho e o nome do teste: `...`)
+- [ ] **Contrato/interface antes da implementação:** alterações de contrato/interface/schema foram registradas em commit separado antes da implementação.
+- [ ] **Workflows reusáveis do Guardrail Hub e orçamento de arquivos:** qualquer adição ou alteração de workflow reusável pinado em `rafael-arkhe/arkhe` está explicitamente justificada neste PR e o diff está restrito ao escopo mínimo necessário.
+
+<!-- BEGIN: arkhe-decision-block -->
+## Bloco Decisório (Reversibilidade e Anti-Viés)
+
+> Bloco canônico auditado pelo Guardrail Hub (`rafael-arkhe/arkhe`). Não remova nem esvazie estas seções em repositórios consumidores.
+
+1. **Reversibilidade (Tipo de Decisão — `2-way` vs `1-way`):**
+   - [ ] Porta de 2 vias (`2-way`: reversível sem migração destrutiva ou quebra de contrato)
+   - [ ] Porta de 1 via (`1-way`: irreversível ou de alto custo de reversão — quebra de ABI/schema, migração destrutiva ou mudança de fronteira de confiança — exige revisão reforçada)
+2. **Plano de Rollback / Reversão:**
+   - Como reverter esta mudança com segurança caso surja regressão (ex.: `git revert`, feature flag, restauração de pin SHA).
+3. **Anti-Viés e Alternativas Consideradas (*Steelman*):**
+   - Qual foi a melhor alternativa concreta avaliada e descartada (*steelman*), e qual critério objetivo sustentou a escolha atual (mitigando viés de confirmação e ancoragem)?
+4. **Pré-Morte (Pre-mortem), Efeito de 2ª Ordem e Suposição Crítica:**
+   - Qual suposição central, se falsa em produção (ou em incidente em 90 dias), faria esta mudança falhar silenciosamente ou degradar o sistema?
+5. **Critério de Falha (Fail-Closed / Kill-Switch):**
+   - Qual sinal objetivo aciona bloqueio fail-closed ou rollback imediato?
+6. **Raio de Impacto (Blast Radius):**
+   - Quais módulos, contratos públicos, workflows ou repositórios consumidores são afetados?
+7. **Evidência Falsificável / Teste Consumidor:**
+   - Qual teste automatizado (ou verificação empírica reproduzível) falha sem esta mudança e passa após a correção?
+<!-- END: arkhe-decision-block -->
+

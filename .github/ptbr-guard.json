@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "1.0.0",
+  "htmlLangIgnoreGlobs": [
+    ".claude/skills/create-pr-explainer/assets/guide.html",
+    "docs/source/_static/kv_cache_calculator.html",
+    "docs/source/_templates/custom.html",
+    "docs/source/_templates/versioning.html",
+    "examples/kv_cache_calculator/kv_cache_calculator.html",
+    "lmcache/lmcache_frontend/static/index.html"
+  ],
+  "docsLanguageIgnoreGlobs": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    ".buildkite/**",
+    ".claude/**",
+    ".cursor/**",
+    ".gemini/**",
+    "benchmarks/**",
+    "csrc/**",
+    "docker/**",
+    "docs/README.md",
+    "docs/coding_standards.md",
+    "docs/design/**",
+    "docs/source/**",
+    "examples/**",
+    "lmcache/**",
+    "operator/**",
+    "rust/**",
+    "tests/**"
+  ],
+  "governedDocGlobs": [
+    "docs/arkhe/**",
+    "governance/**"
+  ],
+  "lexiconIgnoreGlobs": [
+    "docs/design/**",
+    "docs/source/**",
+    "examples/**",
+    "lmcache/lmcache_frontend/**"
+  ],
+  "includeTestsInLexicon": false
+}
