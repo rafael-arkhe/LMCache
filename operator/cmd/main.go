@@ -57,6 +57,17 @@ func init() {
 	// +kubebuilder:scaffold:scheme
 }
 
+// hardenTLSConfig enforces TLS 1.3 minimum and prefers the X25519MLKEM768
+// hybrid post-quantum key exchange group for webhook and metrics servers.
+func hardenTLSConfig(c *tls.Config) {
+	c.MinVersion = tls.VersionTLS13
+	c.CurvePreferences = []tls.CurveID{
+		tls.X25519MLKEM768,
+		tls.X25519,
+		tls.CurveP384,
+	}
+}
+
 // nolint:gocyclo
 func main() {
 	var metricsAddr string
@@ -106,6 +117,8 @@ func main() {
 		setupLog.Info("Disabling HTTP/2")
 		c.NextProtos = []string{"http/1.1"}
 	}
+
+	tlsOpts = append(tlsOpts, hardenTLSConfig)
 
 	if !enableHTTP2 {
 		tlsOpts = append(tlsOpts, disableHTTP2)
