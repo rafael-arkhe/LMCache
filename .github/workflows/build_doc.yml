@@ -11,6 +11,14 @@ on:
      - 'lmcache/**'
      - 'examples/**'
      - '.github/workflows/build_doc.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 jobs:
   build-docs:
     name: Build docs
@@ -24,6 +32,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
+          persist-credentials: false
           # Full git history needed for sphinx-multiversion to detect all tags/branches
           fetch-depth: 0
           # Fetch all branches and tags
@@ -84,6 +93,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
+          persist-credentials: false
           repository: LM-Cache-Website/lm-cache-website.github.io
           token: ${{ secrets.LMCACHE_DOC }}
           path: target-repo

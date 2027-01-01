@@ -29,8 +29,6 @@ on:
     types: [completed]
 
 permissions:
-  actions: write
-  checks: read
   contents: read
 
 concurrency:
@@ -43,6 +41,10 @@ defaults:
 
 jobs:
   classify:
+    permissions:
+      actions: write
+      checks: read
+      contents: read
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'failure'
