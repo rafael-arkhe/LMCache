@@ -15,7 +15,29 @@ metadata:
   labels:
     app.kubernetes.io/name: operator
     app.kubernetes.io/managed-by: kustomize
+  annotations:
+    arkhe.dev/tls-min-version: "1.3"
+    arkhe.dev/tls-pqc-hybrid-groups: "X25519MLKEM768"
+    arkhe.dev/pqc-transition-cutoff: "2028-01-01"
+    arkhe.dev/pqc-transition-phase: "hybrid-pqc-prep"
+    arkhe.dev/pqc-target-signature-algorithm: "ML-DSA-65"
+    arkhe.dev/cbom-asset: "lmcache-operator-webhook-serving-cert"
+    arkhe.dev/cbom-classical-key-policy: "ECDSA-P384-transitional-no-RSA-2048"
+    arkhe.dev/cbom-quantum-safe-kex: "X25519MLKEM768"
 spec:
+  # Short-lived rotation window aligned with post-2027 PQC transition policy (2028-01-01).
+  duration: 720h
+  renewBefore: 240h
+  # Transitional CNSA 2.0-aligned ECDSA P-384 key (no RSA-2048) with forced rotation on renewal
+  # ahead of ML-DSA-65 certificate support in cert-manager/Kubernetes.
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    encoding: PKCS8
+    rotationPolicy: Always
+  usages:
+  - digital signature
+  - server auth
   dnsNames:
   # SERVICE_NAME and SERVICE_NAMESPACE will be substituted by kustomize replacements.
   - SERVICE_NAME.SERVICE_NAMESPACE.svc

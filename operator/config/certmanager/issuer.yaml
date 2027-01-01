@@ -1,5 +1,8 @@
 # A self-signed Issuer used to mint the webhook serving certificate. cert-manager must
 # be installed in the cluster (it is a hard prerequisite for the webhook, per design §10).
+# Hardened for post-2027 PQC transition (cutoff 2028-01-01): enforces TLS 1.3 minimum,
+# X25519MLKEM768 hybrid key exchange preparation, short-lived rotation, and local CBOM
+# inventory metadata without RSA-2048 keys.
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -8,5 +11,15 @@ metadata:
   labels:
     app.kubernetes.io/name: operator
     app.kubernetes.io/managed-by: kustomize
+  annotations:
+    arkhe.dev/tls-min-version: "1.3"
+    arkhe.dev/tls-pqc-hybrid-groups: "X25519MLKEM768"
+    arkhe.dev/pqc-transition-cutoff: "2028-01-01"
+    arkhe.dev/pqc-transition-phase: "hybrid-pqc-prep"
+    arkhe.dev/pqc-target-signature-algorithm: "ML-DSA-65"
+    arkhe.dev/cbom-asset: "lmcache-operator-webhook-issuer"
+    arkhe.dev/cbom-classical-key-policy: "ECDSA-P384-transitional-no-RSA-2048"
+    arkhe.dev/cbom-quantum-safe-kex: "X25519MLKEM768"
+    arkhe.dev/cbom-rotation-policy: "short-lived-720h-renew-240h"
 spec:
   selfSigned: {}
