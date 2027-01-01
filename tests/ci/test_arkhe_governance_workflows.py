@@ -1,0 +1,358 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Consumer contract tests for Arkhe governance workflows and contracts."""
+
+# Standard
+from dataclasses import dataclass
+from pathlib import Path
+import json
+import re
+import shutil
+
+# Third Party
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[2]
+_EXPECTED_HUB_SHA = "9813fa1ccd2371de88585effe4f09d40abd6a7ed"
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+_USES_RE = re.compile(
+    r"^\s*(?:-\s*)?uses:\s*['\"]?(rafael-arkhe/arkhe/\.github/workflows/[^@'\"\s#]+)@([^'\"\s#]+)['\"]?"
+)
+_FORBIDDEN_PERMISSIONS = ("write-all", "read-all", ": write")
+_PTBR_ALLOWED_KEYS = frozenset(
+    {
+        "schemaVersion",
+        "glossaryFiles",
+        "htmlLangIgnoreGlobs",
+        "htmlLangAllowedPlaceholders",
+        "docsLanguageIgnoreGlobs",
+        "governedDocGlobs",
+        "sealedManifestPaths",
+        "parallelPtPtCatalogs",
+        "lexiconSourceExtensions",
+        "lexiconIgnoreGlobs",
+        "includeTestsInLexicon",
+    }
+)
+
+
+@dataclass(frozen=True)
+class WorkflowContract:
+    """Expected contract for an Arkhe reusable governance workflow."""
+
+    filename: str
+    reusable_workflow: str
+    ref_input: str
+
+
+_EXPECTED_WORKFLOWS: tuple[WorkflowContract, ...] = (
+    WorkflowContract(
+        filename="guardrail-audit.yml",
+        reusable_workflow=(
+            "rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml"
+        ),
+        ref_input="hub_ref",
+    ),
+    WorkflowContract(
+        filename="ci-supply-chain-guard.yml",
+        reusable_workflow=(
+            "rafael-arkhe/arkhe/.github/workflows/reusable-ci-supply-chain-guard.yml"
+        ),
+        ref_input="guard_ref",
+    ),
+    WorkflowContract(
+        filename="workflow-permissions-guard.yml",
+        reusable_workflow=(
+            "rafael-arkhe/arkhe/.github/workflows/"
+            "reusable-workflow-permissions-guard.yml"
+        ),
+        ref_input="tools_ref",
+    ),
+    WorkflowContract(
+        filename="workflow-lint.yml",
+        reusable_workflow=(
+            "rafael-arkhe/arkhe/.github/workflows/reusable-workflow-guard.yml"
+        ),
+        ref_input="tools_ref",
+    ),
+    WorkflowContract(
+        filename="ptbr-governance.yml",
+        reusable_workflow=(
+            "rafael-arkhe/arkhe/.github/workflows/reusable-ptbr-guard.yml"
+        ),
+        ref_input="glossary_ref",
+    ),
+    WorkflowContract(
+        filename="dora-metrics.yml",
+        reusable_workflow=(
+            "rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml"
+        ),
+        ref_input="hub_ref",
+    ),
+)
+
+
+def _require(condition: bool, message: str) -> None:
+    """Enforce a test invariant without relying on bare assert statements.
+
+    Args:
+        condition: Boolean invariant that must evaluate to True.
+        message: Diagnostic failure message raised when the invariant fails.
+
+    Raises:
+        AssertionError: If condition is False.
+    """
+    if not condition:
+        raise AssertionError(message)
+
+
+def _extract_top_level_block(lines: list[str], key: str) -> list[str]:
+    """Return indented lines belonging to a top-level YAML mapping block.
+
+    Args:
+        lines: Workflow file lines.
+        key: Top-level YAML key name without trailing colon.
+
+    Returns:
+        List of non-empty lines nested under the requested top-level key.
+    """
+    prefix = f"{key}:"
+    block: list[str] = []
+    in_block = False
+    for line in lines:
+        stripped = line.strip()
+        if not in_block:
+            if line.startswith(prefix) and not line.startswith(" "):
+                in_block = True
+                inline = line[len(prefix) :].strip()
+                if inline and not inline.startswith("#"):
+                    block.append(inline)
+            continue
+        if stripped and not line.startswith(" ") and not stripped.startswith("#"):
+            break
+        if stripped and not stripped.startswith("#"):
+            block.append(stripped)
+    return block
+
+
+def _validate_workflow_file(repo_root: Path, contract: WorkflowContract) -> None:
+    """Validate a single Arkhe governance workflow against its contract.
+
+    Args:
+        repo_root: Path to the repository root being checked.
+        contract: Expected workflow filename, reusable target, and ref input.
+
+    Raises:
+        AssertionError: If the workflow is missing or violates the contract.
+    """
+    wf_path = repo_root / ".github" / "workflows" / contract.filename
+    _require(wf_path.is_file(), f"Missing required governance workflow: {wf_path}")
+
+    content = wf_path.read_text(encoding="utf-8")
+    lines = content.splitlines()
+
+    uses_matches: list[tuple[str, str]] = []
+    for line in lines:
+        match = _USES_RE.match(line)
+        if match is not None:
+            uses_matches.append((match.group(1), match.group(2)))
+
+    _require(
+        len(uses_matches) == 1,
+        f"{contract.filename}: expected exactly 1 rafael-arkhe/arkhe reusable "
+        f"workflow call, found {len(uses_matches)}",
+    )
+    target_workflow, pinned_ref = uses_matches[0]
+    _require(
+        target_workflow == contract.reusable_workflow,
+        f"{contract.filename}: expected uses '{contract.reusable_workflow}', "
+        f"got '{target_workflow}'",
+    )
+    _require(
+        _SHA40_RE.fullmatch(pinned_ref) is not None,
+        f"{contract.filename}: uses ref '{pinned_ref}' is not a 40-char SHA",
+    )
+    _require(
+        pinned_ref == _EXPECTED_HUB_SHA,
+        f"{contract.filename}: expected pinned SHA '{_EXPECTED_HUB_SHA}', "
+        f"got '{pinned_ref}'",
+    )
+
+    ref_input_re = re.compile(
+        rf"^\s*{re.escape(contract.ref_input)}\s*:\s*['\"]?([^'\"\s#]+)['\"]?"
+    )
+    ref_values = [
+        m.group(1) for line in lines if (m := ref_input_re.match(line)) is not None
+    ]
+    _require(
+        ref_values == [_EXPECTED_HUB_SHA],
+        f"{contract.filename}: expected {contract.ref_input}='{_EXPECTED_HUB_SHA}', "
+        f"got {ref_values!r}",
+    )
+
+    permissions_block = _extract_top_level_block(lines, "permissions")
+    _require(
+        bool(permissions_block),
+        f"{contract.filename}: missing explicit top-level permissions block",
+    )
+    _require(
+        any(entry == "contents: read" for entry in permissions_block),
+        f"{contract.filename}: top-level permissions must include 'contents: read'",
+    )
+    for entry in permissions_block:
+        for forbidden in _FORBIDDEN_PERMISSIONS:
+            _require(
+                forbidden not in entry,
+                f"{contract.filename}: forbidden top-level permission '{entry}'",
+            )
+
+    concurrency_block = _extract_top_level_block(lines, "concurrency")
+    _require(
+        any(entry.startswith("group:") for entry in concurrency_block)
+        and any(entry.startswith("cancel-in-progress:") for entry in concurrency_block),
+        f"{contract.filename}: top-level concurrency must define group and "
+        "cancel-in-progress",
+    )
+
+
+def _validate_ptbr_guard_contract(repo_root: Path) -> None:
+    """Validate .github/ptbr-guard.json structure and Arkhe scoping.
+
+    Args:
+        repo_root: Path to the repository root being checked.
+
+    Raises:
+        AssertionError: If .github/ptbr-guard.json is missing or invalid.
+    """
+    config_path = repo_root / ".github" / "ptbr-guard.json"
+    _require(config_path.is_file(), f"Missing pt-BR guard contract: {config_path}")
+
+    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    _require(isinstance(raw, dict), ".github/ptbr-guard.json must be a JSON object")
+
+    unknown_keys = set(raw.keys()) - _PTBR_ALLOWED_KEYS
+    _require(
+        not unknown_keys,
+        f".github/ptbr-guard.json has unsupported keys: {sorted(unknown_keys)}",
+    )
+
+    schema_version = raw.get("schemaVersion")
+    _require(
+        isinstance(schema_version, str)
+        and _SEMVER_RE.fullmatch(schema_version) is not None,
+        f"Invalid schemaVersion in .github/ptbr-guard.json: {schema_version!r}",
+    )
+
+    governed_globs = raw.get("governedDocGlobs")
+    _require(
+        isinstance(governed_globs, list)
+        and "docs/arkhe/**" in governed_globs
+        and len(governed_globs) == len(set(governed_globs)),
+        "governedDocGlobs must include 'docs/arkhe/**' without duplicates",
+    )
+
+    docs_ignore = raw.get("docsLanguageIgnoreGlobs")
+    _require(
+        isinstance(docs_ignore, list)
+        and "README.md" in docs_ignore
+        and "docs/source/**" in docs_ignore
+        and "docs/arkhe/**" not in docs_ignore
+        and len(docs_ignore) == len(set(docs_ignore)),
+        "docsLanguageIgnoreGlobs must exempt upstream English docs without "
+        "exempting docs/arkhe/**",
+    )
+
+    html_ignore = raw.get("htmlLangIgnoreGlobs")
+    _require(
+        isinstance(html_ignore, list)
+        and len(html_ignore) > 0
+        and len(html_ignore) == len(set(html_ignore)),
+        "htmlLangIgnoreGlobs must list upstream English HTML files without duplicates",
+    )
+
+
+def _validate_pr_template_contract(repo_root: Path) -> None:
+    """Validate .github/PULL_REQUEST_TEMPLATE.md preserves upstream and Arkhe blocks.
+
+    Args:
+        repo_root: Path to the repository root being checked.
+
+    Raises:
+        AssertionError: If the PR template is missing required sections.
+    """
+    template_path = repo_root / ".github" / "PULL_REQUEST_TEMPLATE.md"
+    _require(template_path.is_file(), f"Missing PR template: {template_path}")
+    text = template_path.read_text(encoding="utf-8")
+
+    _require(
+        "**What this PR does / why we need it**:" in text,
+        "PR template must preserve upstream LMCache sections",
+    )
+    _require(
+        "<!-- BEGIN: arkhe-decision-block -->" in text
+        and "<!-- END: arkhe-decision-block -->" in text,
+        "PR template must include canonical Arkhe decision block markers",
+    )
+    _require(
+        "## Guardrails Mecânicos Arkhe" in text,
+        "PR template must include the Arkhe mechanical guardrails section",
+    )
+
+
+@pytest.mark.parametrize(
+    "contract",
+    _EXPECTED_WORKFLOWS,
+    ids=[item.filename for item in _EXPECTED_WORKFLOWS],
+)
+def test_arkhe_governance_workflow_contract(contract: WorkflowContract) -> None:
+    """Each Arkhe workflow exists, is SHA-pinned, and declares least privilege."""
+    _validate_workflow_file(_ROOT, contract)
+
+
+def test_ptbr_guard_config_contract() -> None:
+    """The .github/ptbr-guard.json contract is valid and scopes Arkhe docs."""
+    _validate_ptbr_guard_contract(_ROOT)
+
+
+def test_pr_template_preserves_upstream_and_arkhe_guardrails() -> None:
+    """The PR template retains upstream LMCache sections and Arkhe decision block."""
+    _validate_pr_template_contract(_ROOT)
+
+
+def test_removing_workflow_or_contract_fails_immediately(tmp_path: Path) -> None:
+    """Consumer test fails immediately if a workflow, SHA pin, or contract is broken."""
+    github_dir = tmp_path / ".github"
+    workflows_dir = github_dir / "workflows"
+    workflows_dir.mkdir(parents=True)
+
+    shutil.copy2(_ROOT / ".github" / "ptbr-guard.json", github_dir / "ptbr-guard.json")
+    shutil.copy2(
+        _ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md",
+        github_dir / "PULL_REQUEST_TEMPLATE.md",
+    )
+    for contract in _EXPECTED_WORKFLOWS:
+        shutil.copy2(
+            _ROOT / ".github" / "workflows" / contract.filename,
+            workflows_dir / contract.filename,
+        )
+
+    # Removing any required workflow must fail immediately.
+    removed = _EXPECTED_WORKFLOWS[0]
+    (workflows_dir / removed.filename).unlink()
+    with pytest.raises(AssertionError, match="Missing required governance workflow"):
+        _validate_workflow_file(tmp_path, removed)
+
+    # Weakening a SHA pin to a mutable branch ref must fail immediately.
+    mutated = _EXPECTED_WORKFLOWS[1]
+    mutated_path = workflows_dir / mutated.filename
+    mutated_text = mutated_path.read_text(encoding="utf-8").replace(
+        f"@{_EXPECTED_HUB_SHA}", "@main"
+    )
+    mutated_path.write_text(mutated_text, encoding="utf-8")
+    with pytest.raises(AssertionError, match="not a 40-char SHA"):
+        _validate_workflow_file(tmp_path, mutated)
+
+    # Removing .github/ptbr-guard.json must fail immediately.
+    (github_dir / "ptbr-guard.json").unlink()
+    with pytest.raises(AssertionError, match="Missing pt-BR guard contract"):
+        _validate_ptbr_guard_contract(tmp_path)

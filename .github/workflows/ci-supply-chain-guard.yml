@@ -1,0 +1,33 @@
+name: CI Supply Chain Guard
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - "pyproject.toml"
+      - "**/requirements*.txt"
+  push:
+    branches:
+      - dev
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - "pyproject.toml"
+      - "**/requirements*.txt"
+  workflow_dispatch:
+
+concurrency:
+  group: caller-ci-supply-chain-guard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  supply-chain-guard:
+    name: CI Supply Chain Audit (LMCache)
+    uses: rafael-arkhe/arkhe/.github/workflows/reusable-ci-supply-chain-guard.yml@9813fa1ccd2371de88585effe4f09d40abd6a7ed
+    with:
+      guard_ref: 9813fa1ccd2371de88585effe4f09d40abd6a7ed
+      artifact_name: ci-supply-chain-report-lmcache

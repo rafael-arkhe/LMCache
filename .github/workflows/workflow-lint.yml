@@ -1,0 +1,31 @@
+name: Workflow Lint
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - ".github/dependabot.yml"
+      - ".github/workflow-lint-baseline.json"
+  push:
+    branches:
+      - dev
+    paths:
+      - ".github/workflows/**"
+      - ".github/dependabot.yml"
+      - ".github/workflow-lint-baseline.json"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-lint:
+    name: Validate GitHub Actions Workflows (LMCache)
+    uses: rafael-arkhe/arkhe/.github/workflows/reusable-workflow-guard.yml@9813fa1ccd2371de88585effe4f09d40abd6a7ed
+    with:
+      tools_ref: 9813fa1ccd2371de88585effe4f09d40abd6a7ed
+      artifact_name: workflow-lint-report-lmcache

@@ -1,0 +1,23 @@
+name: DORA Metrics
+
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  dora-metrics:
+    name: Collect DORA Metrics (LMCache)
+    uses: rafael-arkhe/arkhe/.github/workflows/reusable-dora-metrics.yml@9813fa1ccd2371de88585effe4f09d40abd6a7ed
+    with:
+      hub_ref: 9813fa1ccd2371de88585effe4f09d40abd6a7ed
+      repositories: rafael-arkhe/LMCache
+      windows: "7 30"
+      artifact_name: dora-report-lmcache.v1
