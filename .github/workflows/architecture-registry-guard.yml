@@ -1,0 +1,23 @@
+name: Guarda do Registro Arquitetural Canônico
+
+on:
+  push:
+    branches:
+      - dev
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: caller-architecture-registry-guard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  canonical-registry-guard:
+    name: Validar registro arquitetural canônico (reutilizável)
+    uses: rafael-arkhe/arkhe-chain/.github/workflows/reusable-architecture-guard.yml@9bbdd16784ef79f6adb61bdcbbba916380067b9b # canonical-registry-guard
+    with:
+      repo: rafael-arkhe/LMCache
+      registry_ref: 9bbdd16784ef79f6adb61bdcbbba916380067b9b
