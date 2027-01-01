@@ -13,10 +13,19 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
 _EXPECTED_HUB_SHA = "9813fa1ccd2371de88585effe4f09d40abd6a7ed"
+_EXPECTED_ARCH_REGISTRY_SHA = "9bbdd16784ef79f6adb61bdcbbba916380067b9b"
+_ARCH_REGISTRY_WORKFLOW_FILE = "architecture-registry-guard.yml"
+_ARCH_REGISTRY_REUSABLE_WORKFLOW = (
+    "rafael-arkhe/arkhe-chain/.github/workflows/reusable-architecture-guard.yml"
+)
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 _SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _USES_RE = re.compile(
     r"^\s*(?:-\s*)?uses:\s*['\"]?(rafael-arkhe/arkhe/\.github/workflows/[^@'\"\s#]+)@([^'\"\s#]+)['\"]?"
+)
+_ARCH_REGISTRY_USES_RE = re.compile(
+    r"^\s*(?:-\s*)?uses:\s*['\"]?"
+    r"(rafael-arkhe/arkhe-chain/\.github/workflows/[^@'\"\s#]+)@([^'\"\s#]+)['\"]?"
 )
 _ANY_USES_RE = re.compile(r"^(\s*)(?:-\s*)?uses:\s*['\"]?([^'\"\s#]+)['\"]?")
 _CHECKOUT_GIT_PUSH_EXEMPT_WORKFLOWS = frozenset({"weekly_full_build.yml"})
@@ -225,6 +234,124 @@ def _validate_workflow_file(repo_root: Path, contract: WorkflowContract) -> None
         and any(entry.startswith("cancel-in-progress:") for entry in concurrency_block),
         f"{contract.filename}: top-level concurrency must define group and "
         "cancel-in-progress",
+    )
+
+
+def _validate_architecture_registry_guard(repo_root: Path) -> None:
+    """Validate .github/workflows/architecture-registry-guard.yml fail-closed contract.
+
+    Args:
+        repo_root: Path to the repository root being checked.
+
+    Raises:
+        AssertionError: If the workflow is missing or violates any contract invariant.
+    """
+    wf_path = repo_root / ".github" / "workflows" / _ARCH_REGISTRY_WORKFLOW_FILE
+    _require(
+        wf_path.is_file(),
+        f"Missing required architecture registry guard workflow: {wf_path}",
+    )
+
+    content = wf_path.read_text(encoding="utf-8")
+    lines = content.splitlines()
+
+    permissions_block = _extract_top_level_block(lines, "permissions")
+    _require(
+        permissions_block == ["contents: read"],
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: top-level permissions must be exactly "
+        f"['contents: read'], got {permissions_block!r}",
+    )
+
+    on_block = _extract_top_level_block(lines, "on")
+    _require(
+        "push:" in on_block
+        and "branches:" in on_block
+        and "- dev" in on_block
+        and "pull_request:" in on_block
+        and "workflow_dispatch:" in on_block,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: on block must declare push.branches "
+        f"containing 'dev', pull_request, and workflow_dispatch, got {on_block!r}",
+    )
+
+    concurrency_block = _extract_top_level_block(lines, "concurrency")
+    _require(
+        "group: caller-architecture-registry-guard-${{ github.ref }}"
+        in concurrency_block
+        and "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+        in concurrency_block,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: top-level concurrency must set "
+        "group='caller-architecture-registry-guard-${{ github.ref }}' and "
+        "cancel-in-progress='${{ github.event_name == 'pull_request' }}'",
+    )
+
+    jobs_block = _extract_top_level_block(lines, "jobs")
+    _require(
+        "canonical-registry-guard:" in jobs_block,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: missing required job "
+        "'canonical-registry-guard'",
+    )
+
+    uses_matches: list[tuple[str, str]] = []
+    for line in lines:
+        match = _ARCH_REGISTRY_USES_RE.match(line)
+        if match is not None:
+            uses_matches.append((match.group(1), match.group(2)))
+
+    _require(
+        len(uses_matches) == 1,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: expected exactly 1 "
+        f"rafael-arkhe/arkhe-chain reusable workflow call, found {len(uses_matches)}",
+    )
+    target_workflow, pinned_ref = uses_matches[0]
+    _require(
+        target_workflow == _ARCH_REGISTRY_REUSABLE_WORKFLOW,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: expected uses "
+        f"'{_ARCH_REGISTRY_REUSABLE_WORKFLOW}', got '{target_workflow}'",
+    )
+    _require(
+        _SHA40_RE.fullmatch(pinned_ref) is not None,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: uses ref '{pinned_ref}' is not a 40-char SHA",
+    )
+    _require(
+        pinned_ref == _EXPECTED_ARCH_REGISTRY_SHA,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: expected pinned SHA "
+        f"'{_EXPECTED_ARCH_REGISTRY_SHA}', got '{pinned_ref}'",
+    )
+
+    repo_re = re.compile(r"^\s*repo\s*:\s*['\"]?([^'\"\s#]+)['\"]?")
+    repo_values = [
+        m.group(1) for line in lines if (m := repo_re.match(line)) is not None
+    ]
+    _require(
+        repo_values == ["rafael-arkhe/LMCache"],
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: expected with.repo='rafael-arkhe/LMCache', "
+        f"got {repo_values!r}",
+    )
+
+    registry_ref_re = re.compile(r"^\s*registry_ref\s*:\s*['\"]?([^'\"\s#]+)['\"]?")
+    registry_ref_values = [
+        m.group(1) for line in lines if (m := registry_ref_re.match(line)) is not None
+    ]
+    _require(
+        len(registry_ref_values) == 1,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: expected exactly 1 with.registry_ref input, "
+        f"got {registry_ref_values!r}",
+    )
+    registry_ref = registry_ref_values[0]
+    _require(
+        _SHA40_RE.fullmatch(registry_ref) is not None,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: with.registry_ref '{registry_ref}' "
+        "is not a 40-char SHA",
+    )
+    _require(
+        registry_ref == pinned_ref,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: with.registry_ref '{registry_ref}' "
+        f"must match uses SHA '{pinned_ref}'",
+    )
+    _require(
+        registry_ref == _EXPECTED_ARCH_REGISTRY_SHA,
+        f"{_ARCH_REGISTRY_WORKFLOW_FILE}: expected with.registry_ref="
+        f"'{_EXPECTED_ARCH_REGISTRY_SHA}', got '{registry_ref}'",
     )
 
 
@@ -523,6 +650,60 @@ def test_removing_workflow_or_contract_fails_immediately(tmp_path: Path) -> None
     (github_dir / "ptbr-guard.json").unlink()
     with pytest.raises(AssertionError, match="Missing pt-BR guard contract"):
         _validate_ptbr_guard_contract(tmp_path)
+
+
+def test_architecture_registry_guard_contract() -> None:
+    """The architecture-registry-guard workflow exists and meets its contract."""
+    _validate_architecture_registry_guard(_ROOT)
+
+
+def test_architecture_registry_guard_fails_on_removal_or_drift(
+    tmp_path: Path,
+) -> None:
+    """Consumer test fails if architecture-registry-guard.yml is deleted or drifts."""
+    workflows_dir = tmp_path / ".github" / "workflows"
+    workflows_dir.mkdir(parents=True)
+    source_wf = _ROOT / ".github" / "workflows" / _ARCH_REGISTRY_WORKFLOW_FILE
+    target_wf = workflows_dir / _ARCH_REGISTRY_WORKFLOW_FILE
+
+    # Missing workflow must fail immediately.
+    with pytest.raises(
+        AssertionError, match="Missing required architecture registry guard workflow"
+    ):
+        _validate_architecture_registry_guard(tmp_path)
+
+    shutil.copy2(source_wf, target_wf)
+    original = target_wf.read_text(encoding="utf-8")
+
+    # Weakening uses: SHA-40 pin to a mutable branch ref must fail immediately.
+    target_wf.write_text(
+        original.replace(f"@{_EXPECTED_ARCH_REGISTRY_SHA}", "@main"),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="not a 40-char SHA"):
+        _validate_architecture_registry_guard(tmp_path)
+
+    # Weakening with.registry_ref to a non-SHA-40 ref must fail immediately.
+    target_wf.write_text(
+        original.replace(
+            f"registry_ref: {_EXPECTED_ARCH_REGISTRY_SHA}",
+            "registry_ref: main",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="not a 40-char SHA"):
+        _validate_architecture_registry_guard(tmp_path)
+
+    # Diverging with.registry_ref from uses: SHA-40 pin must fail immediately.
+    target_wf.write_text(
+        original.replace(
+            f"registry_ref: {_EXPECTED_ARCH_REGISTRY_SHA}",
+            "registry_ref: " + ("0" * 40),
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="must match uses SHA"):
+        _validate_architecture_registry_guard(tmp_path)
 
 
 def test_all_workflows_pin_external_actions_to_full_sha() -> None:
