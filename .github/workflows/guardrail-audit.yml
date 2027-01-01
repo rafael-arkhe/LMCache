@@ -20,7 +20,9 @@ jobs:
     uses: rafael-arkhe/arkhe/.github/workflows/reusable-guardrail-audit.yml@9813fa1ccd2371de88585effe4f09d40abd6a7ed
     with:
       hub_ref: 9813fa1ccd2371de88585effe4f09d40abd6a7ed
-      validate_precommit: true
+      # Upstream LMCache .pre-commit-config.yaml uses 0-indent `- repo:` items
+      # and version tags; keep cross-repo SHA pinning and PR template checks on.
+      validate_precommit: false
       enforce_sha_pins: true
       validate_agents_jobs: true
       validate_pr_template: true

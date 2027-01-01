@@ -319,6 +319,22 @@ def test_pr_template_preserves_upstream_and_arkhe_guardrails() -> None:
     _validate_pr_template_contract(_ROOT)
 
 
+def test_guardrail_audit_keeps_upstream_precommit_opt_out() -> None:
+    """Guardrail audit disables pre-commit parser while keeping SHA pins enabled."""
+    wf_text = (_ROOT / ".github" / "workflows" / "guardrail-audit.yml").read_text(
+        encoding="utf-8"
+    )
+    _require(
+        "validate_precommit: false" in wf_text,
+        "guardrail-audit.yml must set validate_precommit: false for upstream "
+        ".pre-commit-config.yaml compatibility",
+    )
+    _require(
+        "enforce_sha_pins: true" in wf_text,
+        "guardrail-audit.yml must keep enforce_sha_pins: true",
+    )
+
+
 def test_removing_workflow_or_contract_fails_immediately(tmp_path: Path) -> None:
     """Consumer test fails immediately if a workflow, SHA pin, or contract is broken."""
     github_dir = tmp_path / ".github"
